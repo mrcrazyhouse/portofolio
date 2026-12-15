@@ -1,5 +1,7 @@
 # Portfolio — Gamer-themed, built from your GitHub & LinkedIn
 
+Reizi's portfolio.
+
 A single-page, tactical-HUD / gamer-themed developer portfolio (React + Vite + Tailwind CSS 4) that can build itself from a public GitHub account.
 
 ## Make it yours
