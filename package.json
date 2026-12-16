@@ -4,9 +4,12 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "concurrently --kill-others-on-fail \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "node server.mjs",
+    "dev:web": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "concurrently --kill-others-on-fail \"npm:dev:api\" \"vite preview\"",
+    "start": "node server.mjs"
   },
   "dependencies": {
     "clsx": "2.1.1",
@@ -21,6 +24,7 @@
     "@types/react": "19.2.7",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "5.1.1",
+    "concurrently": "^10.1.0",
     "tailwindcss": "4.1.17",
     "typescript": "5.9.3",
     "vite": "7.3.7",

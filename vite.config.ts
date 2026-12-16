@@ -7,6 +7,9 @@ import { viteSingleFile } from "vite-plugin-singlefile";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const apiProxy = {
+  "/api": "http://127.0.0.1:3001",
+};
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -15,5 +18,11 @@ export default defineConfig({
     alias: {
       "@": path.resolve(__dirname, "src"),
     },
+  },
+  server: {
+    proxy: apiProxy,
+  },
+  preview: {
+    proxy: apiProxy,
   },
 });

@@ -51,13 +51,33 @@ const KONAMI = [
 
 /* ------------------------------------------------------------- utilities */
 
-function readStorage(): StoredState | null {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isStoredState(value: unknown): value is StoredState {
+  if (!isRecord(value) || !isRecord(value.connection) || !isRecord(value.data)) return false;
+  const connection = value.connection;
+  const data = value.data;
+  return (
+    ["github", "gamertag", "linkedin", "role", "email"].every(
+      (key) => typeof connection[key] === "string"
+    ) &&
+    isRecord(data.user) &&
+    typeof data.user.login === "string" &&
+    Array.isArray(data.repos) &&
+    isRecord(data.snapshot) &&
+    typeof value.savedAt === "string"
+  );
+}
+
+function readLegacyStorage(): StoredState | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredState> | null;
-    if (!parsed || typeof parsed !== "object") return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || !isRecord(parsed)) return null;
 
     const connection = parsed.connection as Partial<ConnectDraft> | undefined;
     const data = parsed.data as Partial<LiveData> | undefined;
@@ -73,7 +93,7 @@ function readStorage(): StoredState | null {
       return null;
     }
 
-    return {
+    const state: StoredState = {
       connection: {
         github: connection.github,
         gamertag: typeof connection.gamertag === "string" ? connection.gamertag : "",
@@ -84,25 +104,43 @@ function readStorage(): StoredState | null {
       data: data as LiveData,
       savedAt: typeof parsed.savedAt === "string" ? parsed.savedAt : "",
     };
+    return isStoredState(state) ? state : null;
   } catch {
     return null;
   }
 }
 
-function writeStorage(state: StoredState) {
+async function responseError(response: Response): Promise<string> {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const body: unknown = await response.json();
+    if (isRecord(body) && typeof body.error === "string") return body.error;
   } catch {
-    // The portfolio still works for this session when storage is unavailable or full.
+    // The server may not return JSON for an unexpected error.
   }
+  return `Request failed with status ${response.status}.`;
 }
 
-function clearStorage() {
-  try {
-    window.localStorage.removeItem(STORAGE_KEY);
-  } catch {
-    // Ignore storage errors.
-  }
+async function loadStoredState(): Promise<StoredState | null> {
+  const response = await fetch("/api/portfolio", { headers: { Accept: "application/json" } });
+  if (!response.ok) throw new Error(await responseError(response));
+  const value: unknown = await response.json();
+  if (value === null) return null;
+  if (!isStoredState(value)) throw new Error("The backend returned invalid saved profile data.");
+  return value;
+}
+
+async function saveStoredState(state: StoredState): Promise<void> {
+  const response = await fetch("/api/portfolio", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(state),
+  });
+  if (!response.ok) throw new Error(await responseError(response));
+}
+
+async function clearStoredState(): Promise<void> {
+  const response = await fetch("/api/portfolio", { method: "DELETE" });
+  if (!response.ok) throw new Error(await responseError(response));
 }
 
 function splitName(raw: string): { name: string; firstName: string; monogram: string } {
@@ -116,7 +154,7 @@ function splitName(raw: string): { name: string; firstName: string; monogram: st
 
 function describeError(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
-  return "Something went wrong while talking to GitHub. Please try again.";
+  return "Something went wrong. Please try again.";
 }
 
 function isEmailLike(value: string): boolean {
@@ -149,11 +187,9 @@ function scrollToSection(id: string) {
 /* ------------------------------------------------------------------- app */
 
 export default function App() {
-  const [restored] = useState<StoredState | null>(() => readStorage());
-  const [live, setLive] = useState<LiveData | null>(() => restored?.data ?? null);
-  const [connection, setConnection] = useState<ConnectDraft | null>(() =>
-    restored ? { ...restored.connection } : null
-  );
+  const [live, setLive] = useState<LiveData | null>(null);
+  const [connection, setConnection] = useState<ConnectDraft | null>(null);
+  const [storageReady, setStorageReady] = useState(false);
 
   const isLive = Boolean(live && connection);
   const isDemo = !isLive;
@@ -177,6 +213,41 @@ export default function App() {
       if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      let legacy = readLegacyStorage();
+      try {
+        let saved = await loadStoredState();
+        if (!saved && legacy) {
+          await saveStoredState(legacy);
+          saved = legacy;
+        }
+        if (active && saved) {
+          setLive(saved.data);
+          setConnection(saved.connection);
+        }
+      } catch (error) {
+        if (active) {
+          if (legacy) {
+            setLive(legacy.data);
+            setConnection(legacy.connection);
+          }
+          showToast(
+            legacy
+              ? `Backend unavailable; showing this browser's saved profile. ${describeError(error)}`
+              : `Couldn't load the saved profile. ${describeError(error)}`
+          );
+        }
+      } finally {
+        if (active) setStorageReady(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [showToast]);
 
   const toggleOverdrive = useCallback(() => {
     const next = !overdrive;
@@ -343,6 +414,7 @@ export default function App() {
   const handleConnect = useCallback(
     async (draft: ConnectDraft): Promise<{ ok: boolean; error?: string }> => {
       setQuickError(null);
+      if (!storageReady) return { ok: false, error: "Saved profile is still loading. Please try again." };
 
       let login: string;
       try {
@@ -370,21 +442,25 @@ export default function App() {
       try {
         const data = await fetchGithubPortfolio(login);
         const next: ConnectDraft = { github: data.user.login, gamertag, linkedin, role, email };
-        writeStorage({ connection: next, data, savedAt: new Date().toISOString() });
+        await saveStoredState({ connection: next, data, savedAt: new Date().toISOString() });
         setLive(data);
         setConnection(next);
-        showToast(`Save synced from @${data.user.login}.`);
+        showToast(`Portfolio saved on this computer for @${data.user.login}.`);
         return { ok: true };
       } catch (error) {
         return { ok: false, error: describeError(error) };
       }
     },
-    [showToast]
+    [showToast, storageReady]
   );
 
   const handleQuickImport = useCallback(
     async (raw: string): Promise<boolean> => {
       setQuickError(null);
+      if (!storageReady) {
+        setQuickError("Saved profile is still loading. Please try again.");
+        return false;
+      }
       setImporting(true);
       try {
         const data = await fetchGithubPortfolio(raw);
@@ -395,10 +471,12 @@ export default function App() {
           role: connection?.role?.trim() || "Software engineer",
           email: connection?.email ?? "",
         };
-        writeStorage({ connection: next, data, savedAt: new Date().toISOString() });
+        await saveStoredState({ connection: next, data, savedAt: new Date().toISOString() });
         setLive(data);
         setConnection(next);
-        showToast(`Imported @${data.user.login}. Use Edit profile to add LinkedIn or a gamertag.`);
+        showToast(
+          `Portfolio saved on this computer for @${data.user.login}. Use Edit profile to add LinkedIn or a gamertag.`
+        );
         return true;
       } catch (error) {
         setQuickError(describeError(error));
@@ -407,11 +485,16 @@ export default function App() {
         setImporting(false);
       }
     },
-    [connection, showToast]
+    [connection, showToast, storageReady]
   );
 
-  const handleReset = useCallback(() => {
-    clearStorage();
+  const handleReset = useCallback(async () => {
+    try {
+      await clearStoredState();
+    } catch (error) {
+      showToast(`Couldn't reset the saved profile. ${describeError(error)}`);
+      return;
+    }
     setLive(null);
     setConnection(null);
     setQuickError(null);

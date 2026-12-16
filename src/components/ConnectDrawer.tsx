@@ -45,7 +45,7 @@ export interface ConnectDrawerProps {
   isLive: boolean;
   onClose: () => void;
   onConnect: (draft: ConnectDraft) => Promise<{ ok: boolean; error?: string }>;
-  onReset: () => void;
+  onReset: () => Promise<void>;
 }
 
 export function ConnectDrawer({
@@ -167,8 +167,8 @@ export function ConnectDrawer({
             <li className="flex gap-3">
               <span className="shrink-0 font-mono text-[10px] leading-5 tracking-[0.12em] text-volt">[03]</span>
               <span>
-                <span className="font-medium text-chalk">Local save</span> — stored in this browser only.
-                No account, no backend.
+                <span className="font-medium text-chalk">Backend save</span> — stored on this computer in
+                <code className="mx-1 text-[12px] text-chalk">data/portfolio.json</code>.
               </span>
             </li>
           </ol>
@@ -258,13 +258,14 @@ export function ConnectDrawer({
 
           <p className="mt-4 text-xs leading-relaxed text-chalk/58">
             Imported from public GitHub data: name, avatar, bio, location, repositories, stars and
-            contributions. Nothing leaves this browser except the request to GitHub's public API.
+            contributions. The profile is saved by this computer's local backend; GitHub data is read
+            from its public API.
           </p>
 
           {isLive ? (
             <button
               type="button"
-              onClick={onReset}
+              onClick={() => void onReset()}
               disabled={submitting}
               className="btn btn-ghost mt-6 w-full text-chalk/65 hover:text-flare disabled:opacity-40"
             >
